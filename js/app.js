@@ -1,11 +1,10 @@
-import { t, setLang, getLang, detectLang, applyTranslations } from './i18n.js?v=4';
+import { t, setLang, getLang, detectLang, applyTranslations } from './i18n.js?v=5';
 import { SoundEngine } from './audio.js';
-import { PhoneDetector, HAND_CONNECTIONS, SENSITIVITY_THRESHOLD } from './detector.js?v=4';
+import { PhoneDetector, HAND_CONNECTIONS, SENSITIVITY_THRESHOLD } from './detector.js?v=5';
 
 const STORAGE_KEY = 'focusguard.v1';
 const RELEASE_MS = 1500;     // phone must be unseen this long to count as released
 const MIN_HITS = 3;          // detections needed before a hold counts (filters one-off false positives)
-const PRAISE_EVERY_MIN = 5;
 const BACKGROUND_TICK_MS = 100; // detection rate while the tab is hidden
 
 // ---------------------------------------------------------------- settings
@@ -20,16 +19,13 @@ const DEFAULTS = {
   lang: null,
   preset: 'medium',
   severity: { ...PRESETS.medium },
-  adhd: { enabled: false, warnings: 1, pomodoro: false, focusMin: 25, breakMin: 5, praise: true, hidePreview: false, reduceMotion: false },
+  session: { warnings: 0, pomodoro: false, focusMin: 25, breakMin: 5, hidePreview: false, reduceMotion: false },
+  wallet: { balance: 0, progress: 0, cost: 5, prize: '', claimed: 0 },
   detection: { mode: 'hand', sensitivity: 'normal', overlay: true, mirror: true },
   background: { notify: false },
   privacy: { remember: true }
 };
 
-const ADHD_RECOMMENDED = {
-  adhd: { enabled: true, warnings: 2, pomodoro: true, focusMin: 20, breakMin: 5, praise: true, hidePreview: true, reduceMotion: true },
-  severity: { flash: 'glow', grace: 4 }
-};
 
 function clone(o) { return JSON.parse(JSON.stringify(o)); }
 
@@ -45,7 +41,15 @@ function merge(base, extra) {
 function loadSettings() {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    if (raw) return merge(DEFAULTS, JSON.parse(raw));
+    if (raw) {
+      const saved = JSON.parse(raw);
+      if (saved.adhd && !saved.session) {
+        const old = saved.adhd;
+        saved.session = { ...old, warnings: old.enabled ? old.warnings : 0 };
+        if (old.enabled && saved.severity?.flash === 'flash') saved.severity.flash = 'pulse';
+      }
+      return merge(DEFAULTS, saved);
+    }
   } catch { /* storage blocked or corrupt — use defaults */ }
   return clone(DEFAULTS);
 }
@@ -106,7 +110,6 @@ const S = {
   warnings: 0,
   phoneMs: 0,
   lastTick: 0,
-  lastPraiseMin: 0,
 
   phase: 'session',     // 'session' | 'focus' | 'break'
   phaseEnd: 0,
@@ -157,12 +160,13 @@ function renderOutputs() {
     const v = Number(input.value);
     if (path === 'severity.volume') out.textContent = `${v}%`;
     else if (/Min$/.test(path)) out.textContent = v === 0 && path === 'severity.penaltyMin' ? t('off') : t('minutes', { n: v });
-    else if (path === 'adhd.warnings') out.textContent = v === 0 ? t('off') : String(v);
+    else if (path === 'session.warnings') out.textContent = v === 0 ? t('off') : String(v);
     else out.textContent = v === 0 ? t('off') : t('seconds', { n: v });
   });
 }
 
 function syncSettingsUI() {
+  renderWallet();
   document.querySelectorAll('input[data-setting]').forEach((input) => {
     const v = getPath(input.dataset.setting);
     if (input.type === 'checkbox') input.checked = !!v;
@@ -193,8 +197,7 @@ function renderPresetSummary() {
 
 function applyBodyModes() {
   const b = document.body.classList;
-  b.toggle('adhd', settings.adhd.enabled);
-  b.toggle('reduce-motion', settings.adhd.reduceMotion);
+  b.toggle('reduce-motion', settings.session.reduceMotion);
   b.toggle('mirror', settings.detection.mirror);
   if (pipWin) pipWin.document.body.className = `${document.body.className} pip`;
 }
@@ -203,10 +206,7 @@ function onSettingChanged(path) {
   if (path.startsWith('severity.')) settings.preset = 'custom';
   if (path === 'background.notify' && settings.background.notify) requestNotifyPermission();
   if (path === 'detection.sensitivity') S.detector?.setThreshold(thresholdFor());
-  if (path === 'adhd.pomodoro' && S.running) resetPhase();
-  if (path === 'adhd.enabled' && settings.adhd.enabled && settings.severity.flash === 'flash') {
-    settings.severity.flash = 'pulse'; // no intense flashing in ADHD mode
-  }
+  if (path === 'session.pomodoro' && S.running) resetPhase();
   saveSettings();
   syncSettingsUI();
 }
@@ -214,7 +214,6 @@ function onSettingChanged(path) {
 function applyPreset(name) {
   settings.preset = name;
   if (PRESETS[name]) Object.assign(settings.severity, PRESETS[name]);
-  if (settings.adhd.enabled && settings.severity.flash === 'flash') settings.severity.flash = 'pulse';
   saveSettings();
   syncSettingsUI();
 }
@@ -243,15 +242,6 @@ function bindSettings() {
     setTimeout(() => { if (!S.violation || S.violation.kind !== 'alarm') sound.stop(); }, 2000);
   });
 
-  $('adhdPreset').addEventListener('click', () => {
-    Object.assign(settings.adhd, ADHD_RECOMMENDED.adhd);
-    Object.assign(settings.severity, ADHD_RECOMMENDED.severity);
-    settings.preset = 'custom';
-    saveSettings();
-    syncSettingsUI();
-    if (S.running) { resetPhase(); setPreviewHidden(settings.adhd.hidePreview); }
-    toast(t('adhdApplied'), 'good');
-  });
 
   $('forgetAll').addEventListener('click', () => {
     try { localStorage.clear(); sessionStorage.clear(); } catch { /* ignore */ }
@@ -342,10 +332,10 @@ async function startSession() {
   Object.assign(S, {
     running: true, paused: false, holdSince: null, hits: 0, violation: null, warningsUsed: 0,
     sessionStart: now, phoneFreeSince: now, bestStreak: 0, violations: 0, warnings: 0,
-    phoneMs: 0, lastTick: now, lastPraiseMin: 0
+    phoneMs: 0, lastTick: now
   });
   resetPhase();
-  setPreviewHidden(settings.adhd.hidePreview);
+  setPreviewHidden(settings.session.hidePreview);
   els.startBtn.disabled = false;
   els.startBtn.classList.add('running');
   setI18nText(els.startBtn.firstElementChild, 'stop');
@@ -357,6 +347,7 @@ async function startSession() {
 }
 
 function stopSession() {
+  anchor = null; saveSettings();
   S.running = false;
   endViolation(true);
   cancelLoop();
@@ -383,6 +374,7 @@ function stopSession() {
 function togglePause() {
   if (!S.running) return;
   const now = performance.now();
+  anchor = null; saveSettings();
   S.paused = !S.paused;
   if (S.paused) {
     S.pausedAt = now;
@@ -479,9 +471,9 @@ function notify() {
 function resetPhase() {
   const now = performance.now();
   S.warningsUsed = 0;
-  if (settings.adhd.pomodoro) {
+  if (settings.session.pomodoro) {
     S.phase = 'focus';
-    S.phaseLen = settings.adhd.focusMin * 60000;
+    S.phaseLen = settings.session.focusMin * 60000;
     S.phaseEnd = now + S.phaseLen;
   } else {
     S.phase = 'session';
@@ -516,14 +508,14 @@ function advancePhase(now) {
     endViolation(true);
     resetHold();
     S.phase = 'break';
-    S.phaseLen = settings.adhd.breakMin * 60000;
+    S.phaseLen = settings.session.breakMin * 60000;
     S.phaseEnd = now + S.phaseLen;
     sound.chime(60, [523.25, 659.25, 783.99]);
-    toast(t('breakStart', { n: settings.adhd.breakMin }), 'good', 7000);
+    toast(t('breakStart', { n: settings.session.breakMin }), 'good', 7000);
     setStatus('break');
   } else {
     S.phase = 'focus';
-    S.phaseLen = settings.adhd.focusMin * 60000;
+    S.phaseLen = settings.session.focusMin * 60000;
     S.phaseEnd = now + S.phaseLen;
     S.warningsUsed = 0;
     S.phoneFreeSince = now;
@@ -592,6 +584,7 @@ function tick() {
   if (!S.running) return;
 
   if (S.paused || S.phase === 'break') {
+    anchor = null;
     drawOverlay(null);
     updateStats(now);
     return;
@@ -605,6 +598,8 @@ function tick() {
     return;
   }
   drawOverlay(res);
+  if (!res || hitBlocked(res)) anchor = null;
+  else if (res.fresh) earn(now);
   if (!res) return;
 
   // What counts as "the phone is still there" depends on settings and on
@@ -659,7 +654,7 @@ function showCountdown(left, total) {
 
 function startViolation(now) {
   els.countdown.hidden = true;
-  const warnLeft = settings.adhd.enabled ? settings.adhd.warnings - S.warningsUsed : 0;
+  const warnLeft = settings.session.warnings - S.warningsUsed;
   const streak = now - S.phoneFreeSince;
   S.bestStreak = Math.max(S.bestStreak, streak);
 
@@ -701,32 +696,23 @@ function endViolation(silent, now = performance.now()) {
   els.alarm.className = 'alarm';
   document.body.classList.remove('alarming');
   S.phoneFreeSince = now;
-  S.lastPraiseMin = 0;
   if (silent) return;
   setStatus('watching');
-  if (settings.adhd.enabled && settings.adhd.praise) {
-    const task = els.task.value.trim();
-    const secs = Math.max(1, Math.round((now - start) / 1000));
-    if (task) toast(t('praiseBack', { task }), 'good');
-    else if (kind === 'alarm' && secs <= 5) toast(t('praiseQuick', { s: secs }), 'good');
-  }
 }
 
 function showAlarm(kind) {
-  const adhd = settings.adhd.enabled;
   const task = els.task.value.trim();
   els.alarm.hidden = false;
   if (kind === 'warning') {
     els.alarm.className = 'alarm warning';
     els.alarmTitle.textContent = t('warningTitle');
-    els.alarmText.textContent = t('warningText', { n: settings.adhd.warnings - S.warningsUsed });
+    els.alarmText.textContent = t('warningText', { n: settings.session.warnings - S.warningsUsed });
     return;
   }
   let flash = settings.severity.flash;
-  if (adhd && flash === 'flash') flash = 'pulse';
   els.alarm.className = `alarm fx-${flash}`;
   document.body.classList.add('alarming');
-  els.alarmTitle.textContent = t(adhd ? 'alarmTitleAdhd' : 'alarmTitle');
+  els.alarmTitle.textContent = t('alarmTitle');
   const how = t(settings.severity.stopWhen === 'outOfView' ? 'alarmTextOut' : 'alarmText');
   els.alarmText.textContent = task ? `${how} ${t('alarmTextTask', { task })}` : how;
 }
@@ -740,14 +726,6 @@ function updateStats(now) {
   els.stats.warnings.textContent = S.warnings;
   els.stats.phoneTime.textContent = fmt(S.phoneMs);
 
-  if (settings.adhd.enabled && settings.adhd.praise && S.phase !== 'break' && !S.paused) {
-    const mins = Math.floor(streak / 60000);
-    if (mins >= PRAISE_EVERY_MIN && mins % PRAISE_EVERY_MIN === 0 && mins !== S.lastPraiseMin) {
-      S.lastPraiseMin = mins;
-      toast(t('praiseStreak', { n: mins }), 'good');
-      sound.chime(30, [783.99, 1046.5]);
-    }
-  }
 }
 
 // ---------------------------------------------------------------- overlay drawing
@@ -818,6 +796,60 @@ function roundRect(x, y, w, h, r) {
 }
 
 // ---------------------------------------------------------------- boot
+const UNIT = 300000;
+let anchor = null;
+function hitBlocked(res) {
+  return S.violation || S.holdSince || (settings.detection.mode === 'any' ? res.phoneVisible : res.inHand);
+}
+function earn(now) {
+  const elapsed = anchor === null ? 0 : now - anchor;
+  anchor = now;
+  if (elapsed <= 0 || elapsed > 2000) return;
+  const w = settings.wallet;
+  const before = Math.floor(w.progress / 1000);
+  w.progress += elapsed;
+  if (w.progress >= UNIT) {
+    w.progress -= UNIT;
+    w.balance++;
+    toast(t('earned'), 'good');
+    saveSettings();
+    renderWallet();
+  } else if (before !== Math.floor(w.progress / 1000)) {
+    if (Math.floor(w.progress/10000) !== Math.floor(before/10)) saveSettings();
+    renderCredit();
+  }
+}
+function renderCredit() {
+  const ms = settings.wallet.progress;
+  $('credit').value = ms;
+  $('creditHint').textContent = t('nextPoint', { time: fmt(Math.ceil((UNIT-ms)/1000)*1000) });
+}
+function renderWallet() {
+  const w = settings.wallet;
+  $('balance').textContent = t('points',{n:w.balance});
+  $('goal').textContent = w.prize.trim() || t('defaultPrize');
+  $('prize').value = w.prize;
+  $('price').textContent = t('points',{n:w.cost});
+  $('claim').textContent = t('redeem',{n:w.cost});
+  $('claim').disabled = w.balance < w.cost;
+  $('claimed').textContent = w.claimed ? t('collected',{n:w.claimed}) : '';
+  renderCredit();
+}
+$('prize').addEventListener('input', e => {
+  settings.wallet.prize = e.target.value;
+  $('goal').textContent = e.target.value.trim() || t('defaultPrize');
+  saveSettings();
+});
+$('claim').addEventListener('click', () => {
+  const w = settings.wallet;
+  if (w.balance < w.cost) return;
+  w.balance -= w.cost;
+  w.claimed++;
+  saveSettings();
+  renderWallet();
+  toast(t('enjoy',{name:$('goal').textContent}), 'good', 6000);
+});
+window.addEventListener('pagehide', () => { if (anchor !== null) saveSettings(); });
 
 els.startBtn.addEventListener('click', () => (S.running ? stopSession() : startSession()));
 els.pauseBtn.addEventListener('click', togglePause);

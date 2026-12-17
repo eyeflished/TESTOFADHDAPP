@@ -11,7 +11,7 @@
   <meta name="theme-color" content="#171918">
   <title>FocusGuard</title>
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="css/style.css?v=4">
+  <link rel="stylesheet" href="css/style.css?v=5">
 </head>
 <body>
   <header class="topbar">
@@ -86,6 +86,19 @@
         </div>
       </section>
 
+      <section class="card wallet">
+        <div class="field-row"><h2 class="card-title" data-i18n="rewards">Rewards</h2><strong id="balance"></strong></div>
+        <progress id="credit" max="300000" value="0" aria-labelledby="creditHint"></progress>
+        <p id="creditHint" class="hint"></p>
+        <div class="field-row"><strong id="goal"></strong><button class="btn small" id="claim"></button></div>
+        <details><summary data-i18n="editGoal">Edit reward</summary>
+          <label><span data-i18n="goalName"></span><input id="prize" class="task-input" maxlength="60" data-i18n-placeholder="defaultPrize"></label>
+          <div class="field-row"><label for="rewardCost" data-i18n="cost"></label><output id="price"></output></div>
+          <input type="range" min="1" max="24" data-setting="wallet.cost" id="rewardCost">
+        </details>
+        <p class="hint" id="claimed" role="status"></p>
+      </section>
+
       <section class="card stats-card">
         <h2 class="card-title" data-i18n="statsTitle">This session</h2>
         <div class="stats">
@@ -134,7 +147,6 @@
     </div>
     <nav class="tabs" id="tabs">
       <button type="button" data-tab="severity" class="active" data-i18n="tab.severity">Severity</button>
-      <button type="button" data-tab="adhd" data-i18n="tab.adhd">ADHD</button>
       <button type="button" data-tab="detection" data-i18n="tab.detection">Detection</button>
       <button type="button" data-tab="privacy" data-i18n="tab.privacy">Privacy</button>
     </nav>
@@ -216,21 +228,9 @@
           </div>
           <p class="hint" data-i18n="stopHint">“Out of sight” is stricter: lock the phone and put it away (screen down or in a drawer).</p>
         </div>
-      </section>
-
-      <!-- ADHD -->
-      <section class="tab-panel" data-panel="adhd">
-        <div class="field toggle-field highlight">
-          <div>
-            <span class="label" data-i18n="adhdMode">ADHD adaptation</span>
-            <p class="hint" data-i18n="adhdModeHint">Calm low-stimulation visuals, larger text, no harsh flashing, warnings before the siren, praise for progress and a focus timer with breaks.</p>
-          </div>
-          <label class="switch"><input type="checkbox" data-setting="adhd.enabled"><span></span></label>
-        </div>
-
         <div class="field">
           <div class="field-row"><label class="label" for="a-warn" data-i18n="warnings">Gentle warnings before a real siren</label><output data-for="a-warn"></output></div>
-          <input type="range" id="a-warn" data-setting="adhd.warnings" min="0" max="5" step="1">
+          <input type="range" id="a-warn" data-setting="session.warnings" min="0" max="5" step="1">
           <p class="hint" data-i18n="warningsHint">First slips only get a soft chime and a kind reminder. Resets every focus block.</p>
         </div>
 
@@ -239,23 +239,15 @@
             <span class="label" data-i18n="pomodoro">Focus timer with breaks</span>
             <p class="hint" data-i18n="pomodoroHint">Short focus blocks are easier to start. During breaks the phone is allowed.</p>
           </div>
-          <label class="switch"><input type="checkbox" data-setting="adhd.pomodoro"><span></span></label>
+          <label class="switch"><input type="checkbox" data-setting="session.pomodoro"><span></span></label>
         </div>
-        <div class="field" data-show-if="adhd.pomodoro">
+        <div class="field" data-show-if="session.pomodoro">
           <div class="field-row"><label class="label" for="a-focus" data-i18n="focusLen">Focus block</label><output data-for="a-focus"></output></div>
-          <input type="range" id="a-focus" data-setting="adhd.focusMin" min="5" max="60" step="5">
+          <input type="range" id="a-focus" data-setting="session.focusMin" min="5" max="60" step="5">
         </div>
-        <div class="field" data-show-if="adhd.pomodoro">
+        <div class="field" data-show-if="session.pomodoro">
           <div class="field-row"><label class="label" for="a-break" data-i18n="breakLen">Break</label><output data-for="a-break"></output></div>
-          <input type="range" id="a-break" data-setting="adhd.breakMin" min="1" max="20" step="1">
-        </div>
-
-        <div class="field toggle-field">
-          <div>
-            <span class="label" data-i18n="praise">Encouragement</span>
-            <p class="hint" data-i18n="praiseHint">Small celebrations for phone-free streaks and for putting the phone down quickly.</p>
-          </div>
-          <label class="switch"><input type="checkbox" data-setting="adhd.praise"><span></span></label>
+          <input type="range" id="a-break" data-setting="session.breakMin" min="1" max="20" step="1">
         </div>
 
         <div class="field toggle-field">
@@ -263,17 +255,17 @@
             <span class="label" data-i18n="hidePreviewDefault">Hide camera preview by default</span>
             <p class="hint" data-i18n="hidePreviewDefaultHint">Seeing yourself can be distracting. Tracking still works.</p>
           </div>
-          <label class="switch"><input type="checkbox" data-setting="adhd.hidePreview"><span></span></label>
+          <label class="switch"><input type="checkbox" data-setting="session.hidePreview"><span></span></label>
         </div>
 
         <div class="field toggle-field">
           <div>
             <span class="label" data-i18n="reduceMotion">Reduce motion</span>
           </div>
-          <label class="switch"><input type="checkbox" data-setting="adhd.reduceMotion"><span></span></label>
+          <label class="switch"><input type="checkbox" data-setting="session.reduceMotion"><span></span></label>
         </div>
 
-        <button type="button" class="btn ghost small" id="adhdPreset" data-i18n="adhdPreset">Apply recommended ADHD setup</button>
+
       </section>
 
       <!-- DETECTION -->
@@ -348,6 +340,6 @@
     </div>
   </aside>
 
-  <script type="module" src="js/app.js?v=4"></script>
+  <script type="module" src="js/app.js?v=5"></script>
 </body>
 </html>

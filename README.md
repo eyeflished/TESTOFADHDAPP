@@ -2,7 +2,7 @@
 
 **EN** · [RU](#ru)
 
-A browser-only focus helper for people with concentration problems and ADHD.
+A browser-only focus timer with local phone detection.
 Allow camera access, and FocusGuard watches your hands in real time. When it sees
 a phone in your hand, a siren turns on. Put the phone down and the siren stops.
 There's nothing to install: it's a static web page.
@@ -19,14 +19,8 @@ There's nothing to install: it's a static web page.
   - minimum siren duration
   - penalty minutes added to the focus timer
   - stop rule: "phone released" or the stricter "phone out of sight"
-- **ADHD adaptation**:
-  - calm, low-stimulation palette, larger text, reduced motion, no harsh flashing
-  - gentle warnings before a real siren (if you ignore a warning, the siren starts)
-  - focus timer with breaks (Pomodoro style); the phone is allowed during breaks
-  - a "What am I focusing on?" field that the reminders show back to you
-  - encouragement for phone-free streaks and for putting the phone down quickly
-  - camera preview can be hidden (a calm breathing orb shows instead)
-  - one-click "recommended ADHD setup"
+- **Rewards**: five tracked minutes without phone use earn one point. Choose a personal reward and redeem it for 1–24 points. Pauses, breaks and detection gaps do not count.
+- Optional warnings, focus intervals, reduced motion and hidden previews are available in settings.
 - **Works in the background**: once a session is running, you can switch to
   other sites, your IDE, email or any other app, and tracking and the siren
   keep going. Just keep the FocusGuard tab open (it can be in the background or minimised).
@@ -42,7 +36,7 @@ There's nothing to install: it's a static web page.
   - no accounts, cookies, analytics or third-party requests
   - the library, its WebAssembly runtime and the models are all served from this
     site, and a strict Content-Security-Policy blocks connections to any other origin
-  - session stats are kept in memory only; settings are saved in `localStorage`
+  - session stats are kept in memory only; settings and reward progress are saved in `localStorage`
     only if you allow it, and one button erases them
 
 ## Running it
@@ -75,7 +69,7 @@ upload the folder.
 
 ```
 index.html          page markup + CSP
-css/style.css       styles (normal and ADHD themes)
+css/style.css       styles (session and rewards)
 js/app.js           session state machine, settings, UI
 js/detector.js      on-device hand/phone detection
 js/audio.js         synthesised siren and chimes
