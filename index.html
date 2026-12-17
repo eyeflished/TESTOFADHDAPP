@@ -8,7 +8,7 @@
         content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob: mediastream:; connect-src 'self' data: blob:; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
   <meta name="referrer" content="no-referrer">
   <meta name="robots" content="noindex">
-  <meta name="theme-color" content="#0d1220">
+  <meta name="theme-color" content="#171918">
   <title>FocusGuard</title>
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="css/style.css">
@@ -42,7 +42,7 @@
         <video id="video" playsinline muted></video>
         <canvas id="overlay"></canvas>
         <div class="stage-placeholder" id="placeholder">
-          <div class="pulse-orb"></div>
+          <svg width="64" height="48" viewBox="0 0 64 48" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M2 13V2h12m36 0h12v11M2 35v11h12m36 0h12V35"/><rect x="17" y="13" width="30" height="22" rx="6"/><circle cx="32" cy="24" r="6"/></svg>
           <p data-i18n="placeholder">Camera is off. Press “Start session” and allow camera access.</p>
         </div>
         <div class="stage-hidden" id="previewHidden" hidden>

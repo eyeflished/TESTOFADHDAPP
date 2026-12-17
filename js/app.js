@@ -508,7 +508,8 @@ function tick() {
   let hit = settings.detection.mode === 'any' ? res.phoneVisible : res.inHand;
   if (S.violation && settings.severity.stopWhen === 'outOfView') hit = res.phoneVisible;
 
-  if (hit) {
+  if (hit && res.fresh) {
+    if (now - S.lastHit >= RELEASE_MS) resetHold();
     if (!S.holdSince) { S.holdSince = now; S.hits = 0; }
     S.hits++;
     S.lastHit = now;

@@ -15,7 +15,7 @@ const OBJECT_MODEL = new URL('../models/efficientdet_lite0.tflite', import.meta.
 export const SENSITIVITY_THRESHOLD = { low: 0.5, normal: 0.36, high: 0.24 };
 
 // Fingertips + palm landmarks used to decide whether a hand touches the phone.
-const CONTACT_POINTS = [0, 4, 5, 8, 9, 12, 13, 16, 17, 20];
+const CONTACT_POINTS = [3, 4, 6, 7, 8, 10, 11, 12, 14, 15, 16, 18, 19, 20];
 
 // Map a normalized box seen in a 90° CW rotated canvas back to the original frame.
 const mapBackCW = ({ x, y, w, h }) => ({
@@ -37,8 +37,8 @@ const clamp01 = (v) => Math.min(1, Math.max(0, v));
 const clampBox = (b) => ({
   x: clamp01(b.x),
   y: clamp01(b.y),
-  w: clamp01(b.w),
-  h: clamp01(b.h),
+  w: clamp01(b.x+b.w)-clamp01(b.x),
+  h: clamp01(b.y+b.h)-clamp01(b.y),
   score: b.score
 });
 
@@ -85,8 +85,8 @@ export class PhoneDetector {
         baseOptions: { modelAssetPath: HAND_MODEL },
         runningMode: 'VIDEO',
         numHands: 2,
-        minHandDetectionConfidence: 0.5,
-        minHandPresenceConfidence: 0.5,
+        minHandDetectionConfidence: 0.43,
+        minHandPresenceConfidence: 0.45,
         minTrackingConfidence: 0.5
       }),
       make(ObjectDetector, {
@@ -114,26 +114,36 @@ export class PhoneDetector {
    */
   detect(video) {
     if (!this.hands || video.readyState < 2 || !video.videoWidth) return null;
-    let ts = performance.now();
-    if (ts <= this.lastTs) ts = this.lastTs + 1;
+    const now = performance.now();
+    if (video.currentTime === this.videoTime && now - this.lastFrame < 400)
+      return { ...this.result, fresh: false };
+    if (video.currentTime === this.videoTime)
+      return { hands: [], phones: [], inHand: false, phoneVisible: false, fresh: false };
+    const ts = Math.max(Math.ceil(now), this.lastTs + 1);
     this.lastTs = ts;
-    this.frame++;
-
-    const handRes = this.hands.detectForVideo(video, ts);
-    this.lastHands = handRes.landmarks || [];
-
-    if (this.frame % 2 === 0) {
-      this.lastPhones = this.detectPhones(video, ts);
+    this.lastHands = this.hands.detectForVideo(video, ts).landmarks || [];
+    const fresh = this.frame++ % 2 === 0 || now - this.lastFrame > 300;
+    if (fresh) {
+      const boxes = this.detectPhones(video);
+      this.lastPhones = boxes.map(box => {
+        const old = this.lastPhones.find(p => iou(p, box) > 0.55);
+        if (old && now - this.lastFrame < 250) {
+          for (const key of ['x','y','w','h']) box[key] += 0.25 * (old[key] - box[key]);
+        }
+        return box;
+      });
     }
-
+    this.lastFrame = now;
+    this.videoTime = video.currentTime;
     const phoneVisible = this.lastPhones.length > 0;
     const inHand = this.lastPhones.some((p) => this.lastHands.some((hand) => touches(hand, p)));
-    return { hands: this.lastHands, phones: this.lastPhones, phoneVisible, inHand };
+    this.result = { hands: this.lastHands, phones: this.lastPhones, phoneVisible, inHand, fresh };
+    return this.result;
   }
 
-  detectPhones(video, ts) {
+  detectPhones(video) {
     const runOn = (target) => {
-      const res = this.objects.detectForVideo(target, ts);
+      const res = this.objects.detectForVideo(target, ++this.lastTs);
       const dw = target.videoWidth != null ? target.videoWidth : target.width;
       const dh = target.videoHeight != null ? target.videoHeight : target.height;
       return (res.detections || []).map((d) => ({
@@ -147,13 +157,38 @@ export class PhoneDetector {
 
     // Upright frame first — fast path for the common case.
     const found = runOn(video);
-    if (found.length > 0) return found;
+    if (found.length) return mergeAndDedupe(found);
 
-    // Sideways phone: scan rotated copies so EfficientDet sees it upright.
-    const cw = runOn(this.rotateVideo(video, 90)).map(mapBackCW);
-    const ccw = runOn(this.rotateVideo(video, 270)).map(mapBackCCW);
-
-    return mergeAndDedupe([...cw, ...ccw]);
+    // One extra view per missed scan. Cycle crops and sideways views.
+    const step = this.misses = (this.misses ?? -1) + 1;
+    const hands = this.lastHands;
+    if (hands.length && step % 2 === 0) {
+      const attempt = step / 2;
+      const hand = hands[attempt % hands.length];
+      const w = video.videoWidth, h = video.videoHeight;
+      const xs = hand.map(p => p.x * w), ys = hand.map(p => p.y * h);
+      const left = Math.min(...xs), right = Math.max(...xs);
+      const top = Math.min(...ys), bottom = Math.max(...ys);
+      const size = Math.min(w, h, Math.max(Math.min(w,h)*0.46, 2.6*Math.max(right-left,bottom-top)));
+      const x = Math.max(0, Math.min(w-size, (left+right-size)/2));
+      const y = Math.max(0, Math.min(h-size, (top+bottom-size)/2));
+      if (!this.crop) {
+        this.crop = document.createElement('canvas');
+        this.crop.width = this.crop.height = 384;
+      }
+      const ctx = this.crop.getContext('2d');
+      // Keep native colour in the main view. Alternate luminance treatments
+      // to recover edges in shadow, glare and saturated cases.
+      ctx.filter = ['grayscale(1) contrast(1.25)', 'brightness(1.35) contrast(1.08)',
+        'brightness(0.85) contrast(1.2)'][Math.floor(attempt/hands.length)%3];
+      ctx.drawImage(video,x,y,size,size,0,0,384,384);
+      return mergeAndDedupe(runOn(this.crop).map(p => ({
+        x:(x+p.x*size)/w, y:(y+p.y*size)/h,
+        w:p.w*size/w, h:p.h*size/h, score:p.score
+      }))).filter(p => touches(hand,p));
+    }
+    const cw = (hands.length ? Math.floor(step/2) : step) % 2 === 0;
+    return mergeAndDedupe(runOn(this.rotateVideo(video,cw ? 90 : 270)).map(cw ? mapBackCW : mapBackCCW));
   }
 
   rotateVideo(video, deg) {
@@ -186,27 +221,14 @@ export class PhoneDetector {
 }
 
 function touches(hand, phone) {
-  // 1) any contact landmark inside the phone box (slightly enlarged)
-  const mx = phone.w * 0.15;
-  const my = phone.h * 0.15;
-  const inside = CONTACT_POINTS.some((i) => {
-    const p = hand[i];
-    return p.x > phone.x - mx && p.x < phone.x + phone.w + mx &&
-           p.y > phone.y - my && p.y < phone.y + phone.h + my;
-  });
-  if (inside) return true;
-
-  // 2) or the hand's bounding box overlaps a good part of the phone
-  let x0 = 1, y0 = 1, x1 = 0, y1 = 0;
-  for (const p of hand) {
-    x0 = Math.min(x0, p.x); y0 = Math.min(y0, p.y);
-    x1 = Math.max(x1, p.x); y1 = Math.max(y1, p.y);
-  }
-  const pad = 0.1 * Math.max(x1 - x0, y1 - y0);
-  x0 -= pad; y0 -= pad; x1 += pad; y1 += pad;
-  const ix = Math.max(0, Math.min(x1, phone.x + phone.w) - Math.max(x0, phone.x));
-  const iy = Math.max(0, Math.min(y1, phone.y + phone.h) - Math.max(y0, phone.y));
-  return (ix * iy) / (phone.w * phone.h || 1) > 0.25;
+  if (phone.w <= 0 || phone.h <= 0) return false;
+  const near = (p, margin) =>
+    p.x >= phone.x - margin*phone.w && p.x <= phone.x + (1+margin)*phone.w &&
+    p.y >= phone.y - margin*phone.h && p.y <= phone.y + (1+margin)*phone.h;
+  // Require evidence from separate fingers or a finger and the palm.
+  const fingers = new Set(CONTACT_POINTS.filter(i => near(hand[i],0.09))
+    .map(i => Math.floor((i-1)/4)));
+  return fingers.size >= 2 || (fingers.size === 1 && [5,9,13,17].some(i => near(hand[i],0.04)));
 }
 
 export const HAND_CONNECTIONS = HandLandmarker.HAND_CONNECTIONS;
